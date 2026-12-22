@@ -7,7 +7,10 @@
 	"name": "jarvis-ai",
 	"main": "src/index.ts",
 	"compatibility_date": "2025-10-08",
-	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"compatibility_flags": [
+		"nodejs_compat",
+		"global_fetch_strictly_public"
+	],
 	"assets": {
 		"binding": "ASSETS",
 		"directory": "./public"
@@ -18,5 +21,12 @@
 	"ai": {
 		"binding": "AI"
 	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "jarvis-memory",
+			"database_id": "b91f0465-6a98-446b-a7fd-55992690c02d"
+		}
+	],
 	"upload_source_maps": true
 }
