@@ -99,6 +99,53 @@ function soundPackCorsHeaders(): Headers {
 	});
 }
 
+const UPDATE_REPOSITORIES = [
+	"https://api.github.com/repos/Pityergopotyka00/jarvis-website/commits/main",
+	"https://api.github.com/repos/Pityergopotyka00/jarvis-ai/commits/main",
+];
+let latestUpdateCache: { expires: number; text: string } | null = null;
+
+function asksAboutLatestUpdate(content: string): boolean {
+	return /(utols[oó]|legut[oó]bbi|legújabb|mostani|latest|last).{0,40}(friss[ií]t[eé]s|update)|(friss[ií]t[eé]s|update).{0,40}(volt|was|latest|legut[oó]bbi)/i.test(content);
+}
+
+async function getLatestUpdate(): Promise<string | null> {
+	if (latestUpdateCache && latestUpdateCache.expires > Date.now()) return latestUpdateCache.text;
+
+	const results = await Promise.all(
+		UPDATE_REPOSITORIES.map(async (endpoint) => {
+			try {
+				const response = await fetch(endpoint, {
+					headers: {
+						Accept: "application/vnd.github+json",
+						"User-Agent": "JARVIS",
+					},
+				});
+				if (!response.ok) return null;
+				const commit = (await response.json()) as {
+					commit?: { message?: string; author?: { date?: string } };
+					sha?: string;
+				};
+				const message = commit.commit?.message?.split("\n")[0]?.trim();
+				const date = commit.commit?.author?.date || "";
+				if (!message || !commit.sha) return null;
+				return { message, sha: commit.sha.slice(0, 7), date };
+			} catch {
+				return null;
+			}
+		}),
+	);
+
+	const latest = results
+		.filter((item): item is { message: string; sha: string; date: string } => Boolean(item))
+		.sort((a, b) => b.date.localeCompare(a.date))[0];
+	if (!latest) return null;
+
+	const text = `A legutóbbi frissítés pontosan: "${latest.message}" (azonosító: ${latest.sha}).`;
+	latestUpdateCache = { expires: Date.now() + 5 * 60 * 1000, text };
+	return text;
+}
+
 /**
  * Handles chat API requests
  */
@@ -115,6 +162,16 @@ async function handleChatRequest(
 		// Add system prompt if not present
 		if (!messages.some((msg) => msg.role === "system")) {
 			messages.unshift({ role: "system", content: SYSTEM_PROMPT });
+		}
+
+		if (messages.some((msg) => msg.role === "user" && asksAboutLatestUpdate(msg.content))) {
+			const latestUpdate = await getLatestUpdate();
+			messages.push({
+				role: "system",
+				content: latestUpdate
+					? `When asked about the latest update, answer exactly with this current information: ${latestUpdate}`
+					: "When asked about the latest update, say that the update information is temporarily unavailable.",
+			});
 		}
 
 		const inputs = {
