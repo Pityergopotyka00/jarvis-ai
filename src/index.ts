@@ -34,6 +34,10 @@ export default {
 		}
 
 		// API Routes
+		if (url.pathname.startsWith("/api/") && request.method === "OPTIONS") {
+			return new Response(null, { headers: apiCorsHeaders() });
+		}
+
 		if (url.pathname.startsWith("/api/sound-pack/")) {
 			return handleSoundPackRequest(request, url);
 		}
@@ -45,7 +49,7 @@ export default {
 			}
 
 			// Method not allowed for other request types
-			return new Response("Method not allowed", { status: 405 });
+			return new Response("Method not allowed", { status: 405, headers: apiCorsHeaders() });
 		}
 
 		// Handle 404 for unmatched routes
@@ -88,6 +92,14 @@ async function handleSoundPackRequest(request: Request, url: URL): Promise<Respo
 	if (contentType) headers.set("content-type", contentType);
 	if (contentLength) headers.set("content-length", contentLength);
 	return new Response(upstream.body, { headers });
+}
+
+function apiCorsHeaders(): Headers {
+	return new Headers({
+		"access-control-allow-origin": "*",
+		"access-control-allow-methods": "GET, POST, OPTIONS",
+		"access-control-allow-headers": "Content-Type",
+	});
 }
 
 function soundPackCorsHeaders(): Headers {
@@ -194,6 +206,7 @@ async function handleChatRequest(
 				"content-type": "text/event-stream; charset=utf-8",
 				"cache-control": "no-cache",
 				connection: "keep-alive",
+				...Object.fromEntries(apiCorsHeaders()),
 			},
 		});
 	} catch (error) {
@@ -202,7 +215,10 @@ async function handleChatRequest(
 			JSON.stringify({ error: "Failed to process request" }),
 			{
 				status: 500,
-				headers: { "content-type": "application/json" },
+				headers: {
+					"content-type": "application/json",
+					...Object.fromEntries(apiCorsHeaders()),
+				},
 			},
 		);
 	}
