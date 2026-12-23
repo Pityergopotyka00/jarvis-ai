@@ -34,6 +34,10 @@ export default {
 		}
 
 		// API Routes
+		if (url.pathname.startsWith("/api/sound-pack/")) {
+			return handleSoundPackRequest(request, url);
+		}
+
 		if (url.pathname === "/api/chat") {
 			// Handle POST requests for chat
 			if (request.method === "POST") {
@@ -48,6 +52,52 @@ export default {
 		return new Response("Not found", { status: 404 });
 	},
 } satisfies ExportedHandler<Env>;
+
+/**
+ * Streams the browser voice files with CORS enabled.
+ * The browser cannot fetch the model host directly, so JARVIS relays only
+ * the two fixed files needed by the Hungarian Sound Pack.
+ */
+async function handleSoundPackRequest(request: Request, url: URL): Promise<Response> {
+	if (request.method === "OPTIONS") {
+		return new Response(null, { headers: soundPackCorsHeaders() });
+	}
+	if (request.method !== "GET") {
+		return new Response("Method not allowed", { status: 405, headers: soundPackCorsHeaders() });
+	}
+
+	const relativePath = url.pathname.slice("/api/sound-pack/".length);
+	if (!/^hu\/hu_HU\/imre\/medium\/hu_HU-imre-medium\.(onnx|onnx\.json)$/.test(relativePath)) {
+		return new Response("Not found", { status: 404, headers: soundPackCorsHeaders() });
+	}
+
+	const upstream = await fetch(
+		"https://huggingface.co/diffusionstudio/piper-voices/resolve/main/" + relativePath,
+		{ redirect: "follow" },
+	);
+	if (!upstream.ok || !upstream.body) {
+		return new Response("Sound Pack unavailable", {
+			status: upstream.status || 502,
+			headers: soundPackCorsHeaders(),
+		});
+	}
+
+	const headers = soundPackCorsHeaders();
+	const contentType = upstream.headers.get("content-type");
+	const contentLength = upstream.headers.get("content-length");
+	if (contentType) headers.set("content-type", contentType);
+	if (contentLength) headers.set("content-length", contentLength);
+	return new Response(upstream.body, { headers });
+}
+
+function soundPackCorsHeaders(): Headers {
+	return new Headers({
+		"access-control-allow-origin": "*",
+		"access-control-allow-methods": "GET, OPTIONS",
+		"access-control-allow-headers": "Content-Type",
+		"cache-control": "public, max-age=31536000, immutable",
+	});
+}
 
 /**
  * Handles chat API requests
