@@ -188,7 +188,7 @@ async function handleChatRequest(
 
 		const inputs = {
 			messages,
-			max_tokens: 1024,
+			max_tokens: 512,
 			stream: true,
 		} satisfies AiTextGenerationInput & { stream: true };
 
