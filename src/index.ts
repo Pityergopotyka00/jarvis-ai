@@ -357,7 +357,7 @@ async function handleUpdateAccount(request: Request, env: Env): Promise<Response
 		if (body.avatar_url === null || body.avatar_url === "") avatar = null;
 		else if (typeof body.avatar_url === "string") {
 			const value = body.avatar_url.trim().slice(0, 1000);
-			if (!/^https?:\\/\\//i.test(value)) return jsonResponse({ error: "A profilképnek HTTPS-képlinknek kell lennie." }, 400);
+			if (!value.startsWith("http://") && !value.startsWith("https://")) return jsonResponse({ error: "A profilképnek HTTP- vagy HTTPS-képlinknek kell lennie." }, 400);
 			avatar = value;
 		}
 		if (!name) return jsonResponse({ error: "A név nem lehet üres." }, 400);
