@@ -1,23 +1,19 @@
 /**
- * Type definitions for the LLM chat application.
+ * Type definitions for the JARVIS Worker.
  */
 
 export interface Env {
-	/**
-	 * Binding for the Workers AI API.
-	 */
-	AI: Ai;
+  /** Cloudflare Workers AI binding. */
+  AI: Ai;
 
-	/**
-	 * Binding for static assets.
-	 */
-	ASSETS: { fetch: (request: Request) => Promise<Response> };
+  /** Static frontend assets. */
+  ASSETS: { fetch: (request: Request) => Promise<Response> };
+
+  /** D1 database for accounts, sessions, and private chats. */
+  DB: D1Database;
 }
 
-/**
- * Represents a chat message.
- */
 export interface ChatMessage {
-	role: "system" | "user" | "assistant";
-	content: string;
+  role: "system" | "user" | "assistant";
+  content: string;
 }
