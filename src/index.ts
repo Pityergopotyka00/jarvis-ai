@@ -48,6 +48,7 @@ export default {
 		if (url.pathname === "/api/auth/logout" && request.method === "POST") return handleLogout(request, env);
 		if (url.pathname === "/api/me" && request.method === "GET") return handleMe(request, env);
 		if (url.pathname === "/api/account" && request.method === "DELETE") return handleDeleteAccount(request, env);
+		if (url.pathname === "/api/account" && request.method === "PATCH") return handleUpdateAccount(request, env);
 		if (url.pathname === "/api/chats" && request.method === "GET") return handleListChats(request, env);
 		if (url.pathname === "/api/chats" && request.method === "POST") return handleCreateChat(request, env);
 		if (url.pathname.startsWith("/api/chats/") && request.method === "GET") return handleGetChat(request, env, url);
@@ -344,6 +345,27 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
 	const token = bearer(request);
 	if (token) await env.DB.prepare("DELETE FROM sessions WHERE id=?").bind(token).run();
 	return jsonResponse({ ok: true });
+}
+
+async function handleUpdateAccount(request: Request, env: Env): Promise<Response> {
+	const user = await currentUser(request, env);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	try {
+		const body = await request.json() as { display_name?: string; avatar_url?: string | null };
+		const name = typeof body.display_name === "string" ? body.display_name.trim().slice(0, 60) : user.display_name;
+		let avatar = user.avatar_url;
+		if (body.avatar_url === null || body.avatar_url === "") avatar = null;
+		else if (typeof body.avatar_url === "string") {
+			const value = body.avatar_url.trim().slice(0, 1000);
+			if (!/^https?:\\/\\//i.test(value)) return jsonResponse({ error: "A profilképnek HTTPS-képlinknek kell lennie." }, 400);
+			avatar = value;
+		}
+		if (!name) return jsonResponse({ error: "A név nem lehet üres." }, 400);
+		await env.DB.prepare("UPDATE users SET display_name=?, avatar_url=?, updated_at=? WHERE id=?").bind(name, avatar, Date.now(), user.id).run();
+		return jsonResponse({ user: { ...user, display_name: name, avatar_url: avatar } });
+	} catch {
+		return jsonResponse({ error: "A profil mentése sikertelen." }, 400);
+	}
 }
 
 async function handleDeleteAccount(request: Request, env: Env): Promise<Response> {
