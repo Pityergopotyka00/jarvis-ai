@@ -41,6 +41,11 @@ export default {
 			return handleSoundPackRequest(request, url);
 		}
 
+		if (url.pathname === "/api/search") {
+			if (request.method === "GET") return handleSearchRequest(request);
+			return new Response("Method not allowed", { status: 405, headers: apiCorsHeaders() });
+		}
+
 		if (url.pathname === "/api/chat") {
 			// Handle POST requests for chat
 			if (request.method === "POST") {
@@ -155,6 +160,46 @@ async function getLatestUpdate(): Promise<string | null> {
 	const text = `A legutóbbi frissítés pontosan: "${latest.message}" (azonosító: ${latest.sha}).`;
 	latestUpdateCache = { expires: Date.now() + 5 * 60 * 1000, text };
 	return text;
+}
+
+/**
+ * Lightweight web search route. It returns a small, safe result set for JARVIS.
+ */
+async function handleSearchRequest(request: Request): Promise<Response> {
+	try {
+		const query = new URL(request.url).searchParams.get("q")?.trim() || "";
+		if (!query || query.length > 180) {
+			return new Response(JSON.stringify({ error: "Érvénytelen keresés." }), {
+				status: 400,
+				headers: { "content-type": "application/json; charset=utf-8", ...Object.fromEntries(apiCorsHeaders()) },
+			});
+		}
+		const upstream = await fetch(
+			"https://api.duckduckgo.com/?q=" + encodeURIComponent(query) + "&format=json&no_html=1&skip_disambig=1",
+			{ headers: { Accept: "application/json", "User-Agent": "JARVIS/1.0" } },
+		);
+		if (!upstream.ok) throw new Error("Search provider " + upstream.status);
+		const data = (await upstream.json()) as {
+			AbstractText?: string; AbstractURL?: string; Heading?: string;
+			RelatedTopics?: Array<{ Text?: string; FirstURL?: string; Topics?: Array<{ Text?: string; FirstURL?: string }> }>;
+		};
+		const results: Array<{ title: string; snippet: string; url: string }> = [];
+		if (data.AbstractText) results.push({ title: data.Heading || query, snippet: data.AbstractText, url: data.AbstractURL || "" });
+		for (const item of data.RelatedTopics || []) {
+			const topic = item.Text ? item : item.Topics?.[0];
+			if (topic?.Text) results.push({ title: topic.Text.split(" - ")[0].slice(0, 100), snippet: topic.Text, url: topic.FirstURL || "" });
+			if (results.length >= 5) break;
+		}
+		return new Response(JSON.stringify({ query, results }), {
+			headers: { "content-type": "application/json; charset=utf-8", ...Object.fromEntries(apiCorsHeaders()) },
+		});
+	} catch (error) {
+		console.error("Search error:", error);
+		return new Response(JSON.stringify({ error: "A keresés most nem érhető el." }), {
+			status: 502,
+			headers: { "content-type": "application/json; charset=utf-8", ...Object.fromEntries(apiCorsHeaders()) },
+		});
+	}
 }
 
 /**
