@@ -41,6 +41,17 @@ export default {
 			return handleSoundPackRequest(request, url);
 		}
 
+		if (url.pathname === "/api/auth/config" && request.method === "GET") return handleAuthConfig(env);
+		if (url.pathname === "/api/auth/google" && request.method === "POST") return handleGoogleAuth(request, env);
+		if (url.pathname === "/api/auth/logout" && request.method === "POST") return handleLogout(request, env);
+		if (url.pathname === "/api/me" && request.method === "GET") return handleMe(request, env);
+		if (url.pathname === "/api/account" && request.method === "DELETE") return handleDeleteAccount(request, env);
+		if (url.pathname === "/api/chats" && request.method === "GET") return handleListChats(request, env);
+		if (url.pathname === "/api/chats" && request.method === "POST") return handleCreateChat(request, env);
+		if (url.pathname.startsWith("/api/chats/") && request.method === "GET") return handleGetChat(request, env, url);
+		if (url.pathname.startsWith("/api/chats/") && request.method === "PATCH") return handleRenameChat(request, env, url);
+		if (url.pathname.startsWith("/api/chats/") && request.method === "DELETE") return handleDeleteChat(request, env, url);
+
 		if (url.pathname === "/api/search") {
 			if (request.method === "GET") return handleSearchRequest(request);
 			return new Response("Method not allowed", { status: 405, headers: apiCorsHeaders() });
@@ -200,6 +211,123 @@ async function handleSearchRequest(request: Request): Promise<Response> {
 			headers: { "content-type": "application/json; charset=utf-8", ...Object.fromEntries(apiCorsHeaders()) },
 		});
 	}
+}
+
+const SESSION_DAYS = 30;
+
+function jsonResponse(data: unknown, status = 200): Response {
+	return new Response(JSON.stringify(data), {
+		status,
+		headers: { "content-type": "application/json; charset=utf-8", ...Object.fromEntries(apiCorsHeaders()) },
+	});
+}
+
+function bearer(request: Request): string | null {
+	const value = request.headers.get("authorization") || "";
+	return value.startsWith("Bearer ") ? value.slice(7).trim() : null;
+}
+
+async function currentUser(request: Request, env: Env): Promise<{ id: string; email: string; display_name: string; avatar_url: string | null } | null> {
+	const token = bearer(request);
+	if (!token || !env.DB) return null;
+	const row = await env.DB.prepare(
+		"SELECT u.id, u.email, u.display_name, u.avatar_url FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires_at>?"
+	).bind(token, Date.now()).first<{ id: string; email: string; display_name: string; avatar_url: string | null }>();
+	return row || null;
+}
+
+async function handleAuthConfig(env: Env): Promise<Response> {
+	return jsonResponse({ googleClientId: env.GOOGLE_CLIENT_ID || null });
+}
+
+async function handleGoogleAuth(request: Request, env: Env): Promise<Response> {
+	try {
+		const body = await request.json() as { credential?: string };
+		if (!body.credential || !env.GOOGLE_CLIENT_ID) return jsonResponse({ error: "A Google-belépés még nincs beállítva." }, 503);
+		const tokenInfo = await fetch("https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(body.credential));
+		if (!tokenInfo.ok) return jsonResponse({ error: "Érvénytelen Google-belépés." }, 401);
+		const google = await tokenInfo.json() as { aud?: string; sub?: string; email?: string; email_verified?: string; name?: string; picture?: string };
+		if (google.aud !== env.GOOGLE_CLIENT_ID || !google.sub || !google.email || google.email_verified !== "true") return jsonResponse({ error: "A Google-belépés ellenőrzése sikertelen." }, 401);
+		const now = Date.now();
+		const userId = "usr_" + google.sub;
+		await env.DB.prepare("INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, avatar_url=excluded.avatar_url, updated_at=excluded.updated_at")
+			.bind(userId, google.sub, google.email, google.name || google.email.split("@")[0], google.picture || null, now, now).run();
+		const session = crypto.randomUUID();
+		await env.DB.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(session, userId, now + SESSION_DAYS * 86400000, now).run();
+		const user = await env.DB.prepare("SELECT id, email, display_name, avatar_url FROM users WHERE id=?").bind(userId).first();
+		return jsonResponse({ session, user });
+	} catch (error) {
+		console.error("Google auth error:", error);
+		return jsonResponse({ error: "A Google-belépés most nem érhető el." }, 500);
+	}
+}
+
+async function handleMe(request: Request, env: Env): Promise<Response> {
+	const user = await currentUser(request, env);
+	return user ? jsonResponse({ user }) : jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+}
+
+async function handleLogout(request: Request, env: Env): Promise<Response> {
+	const token = bearer(request);
+	if (token) await env.DB.prepare("DELETE FROM sessions WHERE id=?").bind(token).run();
+	return jsonResponse({ ok: true });
+}
+
+async function handleDeleteAccount(request: Request, env: Env): Promise<Response> {
+	const user = await currentUser(request, env);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	await env.DB.prepare("DELETE FROM users WHERE id=?").bind(user.id).run();
+	return jsonResponse({ ok: true });
+}
+
+async function handleListChats(request: Request, env: Env): Promise<Response> {
+	const user = await currentUser(request, env);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	const result = await env.DB.prepare("SELECT id, title, created_at, updated_at FROM conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 50").bind(user.id).all();
+	return jsonResponse({ chats: result.results });
+}
+
+async function handleCreateChat(request: Request, env: Env): Promise<Response> {
+	const user = await currentUser(request, env);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	const body = await request.json() as { title?: string };
+	const id = crypto.randomUUID(), now = Date.now(), title = (body.title || "Új beszélgetés").trim().slice(0, 80) || "Új beszélgetés";
+	await env.DB.prepare("INSERT INTO conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").bind(id, user.id, title, now, now).run();
+	return jsonResponse({ id, title, created_at: now, updated_at: now }, 201);
+}
+
+async function ownedChat(request: Request, env: Env, id: string) {
+	const user = await currentUser(request, env);
+	if (!user) return { user: null, chat: null };
+	const chat = await env.DB.prepare("SELECT id, title, created_at, updated_at FROM conversations WHERE id=? AND user_id=?").bind(id, user.id).first();
+	return { user, chat };
+}
+
+async function handleGetChat(request: Request, env: Env, url: URL): Promise<Response> {
+	const id = url.pathname.slice("/api/chats/".length);
+	const { user, chat } = await ownedChat(request, env, id);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	if (!chat) return jsonResponse({ error: "A beszélgetés nem található." }, 404);
+	const messages = await env.DB.prepare("SELECT role, content, created_at FROM messages WHERE conversation_id=? ORDER BY created_at ASC").bind(id).all();
+	return jsonResponse({ chat, messages: messages.results });
+}
+
+async function handleRenameChat(request: Request, env: Env, url: URL): Promise<Response> {
+	const id = url.pathname.slice("/api/chats/".length), { user, chat } = await ownedChat(request, env, id);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	if (!chat) return jsonResponse({ error: "A beszélgetés nem található." }, 404);
+	const body = await request.json() as { title?: string }, title = (body.title || "").trim().slice(0, 80);
+	if (!title) return jsonResponse({ error: "A cím nem lehet üres." }, 400);
+	await env.DB.prepare("UPDATE conversations SET title=?, updated_at=? WHERE id=? AND user_id=?").bind(title, Date.now(), id, user.id).run();
+	return jsonResponse({ ok: true, title });
+}
+
+async function handleDeleteChat(request: Request, env: Env, url: URL): Promise<Response> {
+	const id = url.pathname.slice("/api/chats/".length), { user, chat } = await ownedChat(request, env, id);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	if (!chat) return jsonResponse({ error: "A beszélgetés nem található." }, 404);
+	await env.DB.prepare("DELETE FROM conversations WHERE id=? AND user_id=?").bind(id, user.id).run();
+	return jsonResponse({ ok: true });
 }
 
 /**
