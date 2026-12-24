@@ -22,7 +22,8 @@
 		"binding": "AI"
 	},
 	"vars": {
-		"GOOGLE_CLIENT_ID": "725089486820-l8f9mr4cg3qukm9m2ailrigs065419s4.apps.googleusercontent.com"
+		"GOOGLE_CLIENT_ID": "725089486820-l8f9mr4cg3qukm9m2ailrigs065419s4.apps.googleusercontent.com",
+		"DISCORD_CLIENT_ID": "1585662218014556223"
 	},
 	"d1_databases": [
 		{
