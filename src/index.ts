@@ -43,6 +43,7 @@ export default {
 
 		if (url.pathname === "/api/auth/config" && request.method === "GET") return handleAuthConfig(env);
 		if (url.pathname === "/api/auth/google" && request.method === "POST") return handleGoogleAuth(request, env);
+		if (url.pathname === "/api/auth/google/token" && request.method === "POST") return handleGoogleAccessToken(request, env);
 		if (url.pathname === "/api/auth/discord/start" && request.method === "GET") return handleDiscordStart(env);
 		if (url.pathname === "/api/auth/discord/callback" && request.method === "GET") return handleDiscordCallback(request, env);
 		if (url.pathname === "/api/auth/logout" && request.method === "POST") return handleLogout(request, env);
@@ -332,6 +333,28 @@ async function handleGoogleAuth(request: Request, env: Env): Promise<Response> {
 		return jsonResponse({ session, user });
 	} catch (error) {
 		console.error("Google auth error:", error);
+		return jsonResponse({ error: "A Google-belépés most nem érhető el." }, 500);
+	}
+}
+
+async function handleGoogleAccessToken(request: Request, env: Env): Promise<Response> {
+	try {
+		const body = await request.json() as { access_token?: string };
+		if (!body.access_token || !env.GOOGLE_CLIENT_ID) return jsonResponse({ error: "A Google-belépés még nincs beállítva." }, 503);
+		const tokenInfo = await fetch("https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(body.access_token));
+		if (!tokenInfo.ok) return jsonResponse({ error: "Érvénytelen Google-belépés." }, 401);
+		const google = await tokenInfo.json() as { aud?: string; sub?: string; email?: string; email_verified?: string; name?: string; picture?: string };
+		if (google.aud !== env.GOOGLE_CLIENT_ID || !google.sub || !google.email || google.email_verified !== "true") return jsonResponse({ error: "A Google-belépés ellenőrzése sikertelen." }, 401);
+		const now = Date.now();
+		const userId = "usr_" + google.sub;
+		await env.DB.prepare("INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, avatar_url=excluded.avatar_url, updated_at=excluded.updated_at")
+			.bind(userId, google.sub, google.email, google.name || google.email.split("@")[0], google.picture || null, now, now).run();
+		const session = crypto.randomUUID();
+		await env.DB.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(session, userId, now + SESSION_DAYS * 86400000, now).run();
+		const user = await env.DB.prepare("SELECT id, email, display_name, avatar_url FROM users WHERE id=?").bind(userId).first();
+		return jsonResponse({ session, user });
+	} catch (error) {
+		console.error("Google access-token auth error:", error);
 		return jsonResponse({ error: "A Google-belépés most nem érhető el." }, 500);
 	}
 }
