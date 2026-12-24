@@ -11,6 +11,11 @@ export interface Env {
 
   /** D1 database for accounts, sessions, and private chats. */
   DB: D1Database;
+
+  /** OAuth client configuration. */
+  GOOGLE_CLIENT_ID?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
 }
 
 export interface ChatMessage {
