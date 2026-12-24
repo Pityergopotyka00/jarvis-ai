@@ -51,7 +51,7 @@ export default {
 		if (url.pathname.startsWith("/api/chats/") && request.method === "GET") return handleGetChat(request, env, url);
 		if (url.pathname.startsWith("/api/chats/") && request.method === "PATCH") return handleRenameChat(request, env, url);
 		if (url.pathname.startsWith("/api/chats/") && request.method === "DELETE") return handleDeleteChat(request, env, url);
-		if (url.pathname.match(/^\\/api\\/chats\\/[^/]+\\/messages$/) && request.method === "POST") return handleAddMessage(request, env, url);
+		if (url.pathname.match(/^\/api\/chats\/[^/]+\/messages$/) && request.method === "POST") return handleAddMessage(request, env, url);
 
 		if (url.pathname === "/api/search") {
 			if (request.method === "GET") return handleSearchRequest(request);
