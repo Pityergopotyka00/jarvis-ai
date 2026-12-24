@@ -51,6 +51,7 @@ export default {
 		if (url.pathname.startsWith("/api/chats/") && request.method === "GET") return handleGetChat(request, env, url);
 		if (url.pathname.startsWith("/api/chats/") && request.method === "PATCH") return handleRenameChat(request, env, url);
 		if (url.pathname.startsWith("/api/chats/") && request.method === "DELETE") return handleDeleteChat(request, env, url);
+		if (url.pathname.match(/^\\/api\\/chats\\/[^/]+\\/messages$/) && request.method === "POST") return handleAddMessage(request, env, url);
 
 		if (url.pathname === "/api/search") {
 			if (request.method === "GET") return handleSearchRequest(request);
@@ -320,6 +321,17 @@ async function handleRenameChat(request: Request, env: Env, url: URL): Promise<R
 	if (!title) return jsonResponse({ error: "A cím nem lehet üres." }, 400);
 	await env.DB.prepare("UPDATE conversations SET title=?, updated_at=? WHERE id=? AND user_id=?").bind(title, Date.now(), id, user.id).run();
 	return jsonResponse({ ok: true, title });
+}
+
+async function handleAddMessage(request: Request, env: Env, url: URL): Promise<Response> {
+	const id = url.pathname.split("/")[3], { user, chat } = await ownedChat(request, env, id);
+	if (!user) return jsonResponse({ error: "Nincs bejelentkezve." }, 401);
+	if (!chat) return jsonResponse({ error: "A beszélgetés nem található." }, 404);
+	const body = await request.json() as { role?: string; content?: string };
+	if (!body.content || !["user", "assistant"].includes(body.role || "")) return jsonResponse({ error: "Érvénytelen üzenet." }, 400);
+	await env.DB.prepare("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)").bind(crypto.randomUUID(), id, body.role, body.content.slice(0, 50000), Date.now()).run();
+	await env.DB.prepare("UPDATE conversations SET updated_at=? WHERE id=?").bind(Date.now(), id).run();
+	return jsonResponse({ ok: true });
 }
 
 async function handleDeleteChat(request: Request, env: Env, url: URL): Promise<Response> {
