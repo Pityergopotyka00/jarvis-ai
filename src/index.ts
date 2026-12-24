@@ -43,6 +43,8 @@ export default {
 
 		if (url.pathname === "/api/auth/config" && request.method === "GET") return handleAuthConfig(env);
 		if (url.pathname === "/api/auth/google" && request.method === "POST") return handleGoogleAuth(request, env);
+		if (url.pathname === "/api/auth/discord/start" && request.method === "GET") return handleDiscordStart(env);
+		if (url.pathname === "/api/auth/discord/callback" && request.method === "GET") return handleDiscordCallback(request, env);
 		if (url.pathname === "/api/auth/logout" && request.method === "POST") return handleLogout(request, env);
 		if (url.pathname === "/api/me" && request.method === "GET") return handleMe(request, env);
 		if (url.pathname === "/api/account" && request.method === "DELETE") return handleDeleteAccount(request, env);
@@ -238,7 +240,77 @@ async function currentUser(request: Request, env: Env): Promise<{ id: string; em
 }
 
 async function handleAuthConfig(env: Env): Promise<Response> {
-	return jsonResponse({ googleClientId: env.GOOGLE_CLIENT_ID || null });
+	return jsonResponse({ googleClientId: env.GOOGLE_CLIENT_ID || null, discordClientId: env.DISCORD_CLIENT_ID || null });
+}
+
+const DISCORD_REDIRECT_URI = "https://jarvis-ai.pityergopotyka.workers.dev/api/auth/discord/callback";
+const DISCORD_RETURN_URL = "https://jarvis-website.pityergopotyka.workers.dev/";
+
+function discordError(message: string): Response {
+	return Response.redirect(DISCORD_RETURN_URL + "?discord_error=" + encodeURIComponent(message), 302);
+}
+
+async function handleDiscordStart(env: Env): Promise<Response> {
+	if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET) return jsonResponse({ error: "A Discord-belépés még nincs teljesen beállítva." }, 503);
+	const state = crypto.randomUUID();
+	await env.DB.prepare("INSERT INTO oauth_states (id, provider, return_url, expires_at) VALUES (?, ?, ?, ?)")
+		.bind(state, "discord", DISCORD_RETURN_URL, Date.now() + 10 * 60 * 1000).run();
+	const authorize = new URL("https://discord.com/oauth2/authorize");
+	authorize.searchParams.set("response_type", "code");
+	authorize.searchParams.set("client_id", env.DISCORD_CLIENT_ID);
+	authorize.searchParams.set("scope", "identify email");
+	authorize.searchParams.set("state", state);
+	authorize.searchParams.set("redirect_uri", DISCORD_REDIRECT_URI);
+	return Response.redirect(authorize.toString(), 302);
+}
+
+async function handleDiscordCallback(request: Request, env: Env): Promise<Response> {
+	try {
+		if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET) return discordError("A Discord-belépés nincs beállítva.");
+		const url = new URL(request.url);
+		const code = url.searchParams.get("code");
+		const state = url.searchParams.get("state");
+		if (!code || !state) return discordError("Hiányos Discord-belépés.");
+		const oauthState = await env.DB.prepare("SELECT return_url FROM oauth_states WHERE id=? AND provider=? AND expires_at>?")
+			.bind(state, "discord", Date.now()).first<{ return_url: string }>();
+		await env.DB.prepare("DELETE FROM oauth_states WHERE id=?").bind(state).run();
+		if (!oauthState) return discordError("A Discord-belépés lejárt vagy érvénytelen.");
+		const tokenResponse = await fetch("https://discord.com/api/oauth2/token", {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({
+				client_id: env.DISCORD_CLIENT_ID,
+				client_secret: env.DISCORD_CLIENT_SECRET,
+				grant_type: "authorization_code",
+				code,
+				redirect_uri: DISCORD_REDIRECT_URI,
+			}).toString(),
+		});
+		if (!tokenResponse.ok) return discordError("A Discord-token ellenőrzése sikertelen.");
+		const token = await tokenResponse.json() as { access_token?: string };
+		if (!token.access_token) return discordError("A Discord nem adott vissza belépési tokent.");
+		const profileResponse = await fetch("https://discord.com/api/v10/users/@me", {
+			headers: { Authorization: "Bearer " + token.access_token },
+		});
+		if (!profileResponse.ok) return discordError("A Discord-profil lekérése sikertelen.");
+		const discord = await profileResponse.json() as { id?: string; username?: string; global_name?: string | null; email?: string | null; verified?: boolean; avatar?: string | null };
+		if (!discord.id) return discordError("Hiányos Discord-profil.");
+		const now = Date.now();
+		const userId = "usr_discord_" + discord.id;
+		const email = (discord.email || ("discord_" + discord.id + "@jarvis.local")).toLowerCase();
+		const displayName = discord.global_name || discord.username || "JARVIS felhasználó";
+		const avatar = discord.avatar ? "https://cdn.discordapp.com/avatars/" + discord.id + "/" + discord.avatar + ".png" : null;
+		const existing = await env.DB.prepare("SELECT id FROM users WHERE discord_sub=? OR email=? LIMIT 1").bind(discord.id, email).first<{ id: string }>();
+		const finalUserId = existing?.id || userId;
+		await env.DB.prepare("INSERT INTO users (id, discord_sub, email, display_name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET discord_sub=excluded.discord_sub, email=excluded.email, display_name=excluded.display_name, avatar_url=excluded.avatar_url, updated_at=excluded.updated_at")
+			.bind(finalUserId, discord.id, email, displayName, avatar, now, now).run();
+		const session = crypto.randomUUID();
+		await env.DB.prepare("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(session, finalUserId, now + SESSION_DAYS * 86400000, now).run();
+		return Response.redirect(oauthState.return_url + "?discord_session=" + encodeURIComponent(session), 302);
+	} catch (error) {
+		console.error("Discord auth error:", error);
+		return discordError("A Discord-belépés most nem érhető el.");
+	}
 }
 
 async function handleGoogleAuth(request: Request, env: Env): Promise<Response> {
