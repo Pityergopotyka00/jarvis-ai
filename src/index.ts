@@ -220,6 +220,11 @@ async function handleChatRequest(
 			messages.unshift({ role: "system", content: SYSTEM_PROMPT });
 		}
 
+		messages.push({
+			role: "system",
+			content: "When replying in Hungarian, always address the user with \"uram\" naturally in the response. Do not omit it. Use forms such as \"Rendben, uram.\" or \"Igenis, uram.\".",
+		});
+
 		if (messages.some((msg) => msg.role === "user" && asksAboutLatestUpdate(msg.content))) {
 			const latestUpdate = await getLatestUpdate();
 			messages.push({
